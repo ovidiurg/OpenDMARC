@@ -103,6 +103,33 @@ opendmarc_dns_fake_record(const char *name, const char *answer)
 **      name server and and may block waiting for a reply.
 **
 *************************************************************************/
+/*
+**  DMARC_DNS_RCODE_TO_H_ERRNO -- map a DNS RCODE to a resolver error
+**
+**  Parameters:
+**  	rcode -- the RCODE from the response
+**
+**  Return value:
+**  	The h_errno-style value the policy layer understands.
+*/
+
+int
+dmarc_dns_rcode_to_h_errno(int rcode)
+{
+	switch (rcode)
+	{
+	  case NXDOMAIN:
+		return HOST_NOT_FOUND;
+
+	  case SERVFAIL:
+	  case REFUSED:
+	  case FORMERR:
+	  case NOTIMP:
+	  default:
+		return TRY_AGAIN;
+	}
+}
+
 char *
 dmarc_dns_get_record(char *domain, int *reply, char *got_txtbuf, size_t got_txtlen)
 {
@@ -285,21 +312,7 @@ dmarc_dns_get_record(char *domain, int *reply, char *got_txtbuf, size_t got_txtl
 	 */
 	if (header.rcode != NOERROR)
 	{
-		switch (header.rcode)
-		{
-		  case NXDOMAIN:
-			*reply_ptr = HOST_NOT_FOUND;
-			break;
-
-		  case SERVFAIL:
-		  case REFUSED:
-		  case FORMERR:
-		  case NOTIMP:
-		  default:
-			*reply_ptr = TRY_AGAIN;
-			break;
-		}
-
+		*reply_ptr = dmarc_dns_rcode_to_h_errno(header.rcode);
 		return NULL;
 	}
 	acnt = ntohs((unsigned short) header.ancount);
