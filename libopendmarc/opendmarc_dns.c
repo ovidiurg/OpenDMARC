@@ -275,9 +275,31 @@ dmarc_dns_get_record(char *domain, int *reply, char *got_txtbuf, size_t got_txtl
 		GETSHORT(type, cur_ptr);  
 		GETSHORT(class, cur_ptr);
 	}
+	/*
+	 * A response we cannot use is not the same as "no DMARC record".
+	 * NXDOMAIN means the name does not exist, which callers treat as
+	 * "no record".  A temporary resolver failure (SERVFAIL, REFUSED,
+	 * FORMERR, NOTIMP) must be reported as a temporary error so that
+	 * the filter can defer the message instead of silently applying
+	 * a "none" policy (issue #453).
+	 */
 	if (header.rcode != NOERROR)
 	{
-		*reply_ptr = NO_DATA;
+		switch (header.rcode)
+		{
+		  case NXDOMAIN:
+			*reply_ptr = HOST_NOT_FOUND;
+			break;
+
+		  case SERVFAIL:
+		  case REFUSED:
+		  case FORMERR:
+		  case NOTIMP:
+		  default:
+			*reply_ptr = TRY_AGAIN;
+			break;
+		}
+
 		return NULL;
 	}
 	acnt = ntohs((unsigned short) header.ancount);

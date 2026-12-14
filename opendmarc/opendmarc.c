@@ -94,6 +94,14 @@
 #define	MAXSPFRESULT			16
 #define	RECEIVEDSPF			"Received-SPF"
 
+/*
+ * Internal policy value: the DMARC record could not be fetched because
+ * of a temporary DNS error and the message should be deferred.  Not
+ * part of the libopendmarc API; keep it out of the 14..20 range used
+ * by dmarc.h.
+ */
+#define	DMARC_POLICY_TEMPERROR		21
+
 /* defaults */
 #define	DEF_WHITELIST_SIZE		3000
 
@@ -3605,6 +3613,8 @@ mlfi_eom(SMFICTX *ctx)
 	policy = opendmarc_get_policy_to_enforce(cc->cctx_dmarc);
 	if (ostatus == DMARC_DNS_ERROR_NO_RECORD)
 		policy = DMARC_POLICY_ABSENT;
+	else if (ostatus == DMARC_DNS_ERROR_TMPERR && conf->conf_rejectfail)
+		policy = DMARC_POLICY_TEMPERROR;
 	dmarcf_dstring_printf(dfc->mctx_histbuf, "policy %d\n", policy);
 
 	ruv = opendmarc_policy_fetch_rua(cc->cctx_dmarc, NULL, 0, TRUE);
@@ -3705,6 +3715,12 @@ mlfi_eom(SMFICTX *ctx)
 
 	switch (enforce_policy)
 	{
+	  case DMARC_POLICY_TEMPERROR:		/* Temporary DNS error */
+		aresult = "temperror";
+		ret = SMFIS_TEMPFAIL;
+		result = DMARC_RESULT_TEMPFAIL;
+		break;
+
 	  case DMARC_POLICY_ABSENT:		/* No DMARC record found */
 	  case DMARC_FROM_DOMAIN_ABSENT:	/* No From: domain */
 		aresult = "none";
