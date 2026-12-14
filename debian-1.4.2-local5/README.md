@@ -31,6 +31,37 @@ needed.
 | `0010-opendmarc-spf-hbuf-copy.patch` | copy the SPF domain with `strlcpy()` instead of `memcpy(sizeof hbuf)` | issue #443 | branch `security/spf-dns-hbuf` |
 | `0011-opendmarc-psl-wildcard.patch` | under a PSL wildcard rule the wildcard-matched label is part of the public suffix, so the organizational domain is the rule plus two labels; the old code returned one label less and grouped separate tenants together | **CVE-2026-101278** | branch `security/psl-wildcard-orgdomain`; also fixes `test_tld` case 4 |
 
+
+## Build from upstream develop (non-Debian)
+
+If you do not want the Debian packaging, build the upstream `develop`
+branch and add the same fixes from the fork:
+
+```sh
+git clone https://github.com/trusteddomainproject/OpenDMARC
+cd OpenDMARC
+git checkout develop
+
+git remote add fork https://github.com/ovidiurg/OpenDMARC
+git fetch fork security/dmarc-servfail-temperror security/ar-props-bounds \
+             security/spf-dns-hbuf security/psl-wildcard-orgdomain
+git merge fork/security/dmarc-servfail-temperror \
+          fork/security/ar-props-bounds \
+          fork/security/spf-dns-hbuf \
+          fork/security/psl-wildcard-orgdomain
+
+autoreconf -fi
+./configure
+make -j"$(nproc)"
+make check
+sudo make install
+```
+
+`develop` already contains the multi-record fix and a different RFC 9989
+code base, so the patch files above are only needed for the 1.4.2
+packaging. The IDNA fix needs `libidn2`. Use `./configure
+--disable-live-testing` if the tests must not query live DNS.
+
 ## C. Not fixed here
 
 | Item | Reason |
