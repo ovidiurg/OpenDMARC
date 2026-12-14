@@ -1,0 +1,24 @@
+diff --git a/opendmarc/opendmarc-ar.c b/opendmarc/opendmarc-ar.c
+index c76a0ff..4e55522 100644
+--- a/opendmarc/opendmarc-ar.c
++++ b/opendmarc/opendmarc-ar.c
+@@ -452,6 +452,9 @@ ares_parse(u_char *hdr, struct authres *ar)
+ 			break;
+ 
+ 		  case 3:				/* method */
++			if (n >= MAXARESULTS)
++				return -1;
++
+ 			n++;
+ 			r = 0;
+ 
+@@ -554,6 +557,9 @@ ares_parse(u_char *hdr, struct authres *ar)
+ 			{
+ 				ares_ptype_t x;
+ 
++				if (r >= MAXPROPS)
++					return -1;
++
+ 				x = ares_convert(ptypes, (char *) tokens[c]);
+ 				if (x == ARES_PTYPE_UNKNOWN)
+ 					return -1;

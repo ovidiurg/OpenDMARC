@@ -1,0 +1,265 @@
+diff --git a/libopendmarc/opendmarc_policy.c b/libopendmarc/opendmarc_policy.c
+index 24d8112..653a279 100644
+--- a/libopendmarc/opendmarc_policy.c
++++ b/libopendmarc/opendmarc_policy.c
+@@ -1049,7 +1049,7 @@ opendmarc_policy_parse_dmarc(DMARC_POLICY_T *pctx, u_char *domain, u_char *recor
+ 			else
+ 			{
+ 				/* A totaly unknown value */
+-				return DMARC_PARSE_ERROR_BAD_VALUE;
++				goto next_tag;
+ 			}
+ 		}
+ 		else if (strcasecmp((char *)cp, "adkim") == 0)
+@@ -1065,7 +1065,7 @@ opendmarc_policy_parse_dmarc(DMARC_POLICY_T *pctx, u_char *domain, u_char *recor
+ 			else
+ 			{
+ 				/* A totaly unknown value */
+-				return DMARC_PARSE_ERROR_BAD_VALUE;
++				goto next_tag;
+ 			}
+ 		}
+ 		else if (strcasecmp((char *)cp, "aspf") == 0)
+@@ -1081,7 +1081,7 @@ opendmarc_policy_parse_dmarc(DMARC_POLICY_T *pctx, u_char *domain, u_char *recor
+ 			else
+ 			{
+ 				/* A totaly unknown value */
+-				return DMARC_PARSE_ERROR_BAD_VALUE;
++				goto next_tag;
+ 			}
+ 		}
+ 		else if (strcasecmp((char *)cp, "pct") == 0)
+@@ -1100,29 +1100,30 @@ opendmarc_policy_parse_dmarc(DMARC_POLICY_T *pctx, u_char *domain, u_char *recor
+ 			if (errno == ERANGE || end == (char *)vp ||
+ 			    *end != '\0' || pct > 100)
+ 			{
+-				return DMARC_PARSE_ERROR_BAD_VALUE;
++				goto next_tag;
+ 			}
+ 			pctx->pct = (int)pct;
+ 		}
+ 		else if (strcasecmp((char *)cp, "ri") == 0)
+ 		{
+ 			char *xp;
++			unsigned long ri;
+ 
+ 			for (xp = vp; *xp != '\0'; ++xp)
+ 			{
+ 				if (! isdigit((int)*xp))
+-					return DMARC_PARSE_ERROR_BAD_VALUE;
++					goto next_tag;
+ 			}
+ 			errno = 0;
+-			pctx->ri = strtoul(vp, NULL, 10);
++			ri = strtoul(vp, NULL, 10);
+ 			if (errno == EINVAL || errno == ERANGE)
+-			{
+-				return DMARC_PARSE_ERROR_BAD_VALUE;
+-			}
++				goto next_tag;
++			pctx->ri = (int)ri;
+ 		}
+ 		else if (strcasecmp((char *)cp, "rf") == 0)
+ 		{
+ 			char *xp, *yp;
++			int rf = 0;
+ 
+ 			/*
+ 			 * The list may be a comma delimilted list of choices.
+@@ -1143,18 +1144,18 @@ opendmarc_policy_parse_dmarc(DMARC_POLICY_T *pctx, u_char *domain, u_char *recor
+ 					 * left match of "afrf".
+ 					 */
+ 					if (strncasecmp((char *)xp, "afrf", strlen((char *)xp)) == 0)
+-						pctx->rf |= DMARC_RECORD_RF_AFRF;
++						rf |= DMARC_RECORD_RF_AFRF;
+ 					else if (strncasecmp((char *)xp, "iodef", strlen((char *)xp)) == 0)
+-						pctx->aspf |= DMARC_RECORD_RF_IODEF;
++						rf |= DMARC_RECORD_RF_IODEF;
+ 					else
+ 					{
+ 						/* A totaly unknown value */
+-						return DMARC_PARSE_ERROR_BAD_VALUE;
++						goto next_tag;
+ 					}
+ 				}
+ 				else
+ 				{
+-					return DMARC_PARSE_ERROR_BAD_VALUE;
++					goto next_tag;
+ 				}
+ 
+ 				if (yp != NULL)
+@@ -1162,17 +1163,21 @@ opendmarc_policy_parse_dmarc(DMARC_POLICY_T *pctx, u_char *domain, u_char *recor
+ 				else
+ 					break;
+ 			}
++
++			pctx->rf |= rf;
+ 		}
+ 		else if (strcasecmp((char *)cp, "rua") == 0)
+ 		{
+ 			char *xp, *yp;
++			u_char **tmp_list = NULL;
++			int tmp_cnt = 0;
+ 
+ 			/*
+ 			 * A possibly comma delimited list of URI of where to send reports.
+ 			 */
+ 
+ 			if (pctx->rua_list != NULL)
+-				return DMARC_PARSE_ERROR_BAD_VALUE;
++				goto next_tag;
+ 
+ 			for (xp = vp; *xp != '\0'; )
+ 			{
+@@ -1185,12 +1190,13 @@ opendmarc_policy_parse_dmarc(DMARC_POLICY_T *pctx, u_char *domain, u_char *recor
+ 				xp = opendmarc_util_cleanup(xp, xbuf, sizeof xbuf);
+ 				if (xp != NULL && strlen((char *)xp) > 0)
+ 				{
+-					pctx->rua_list = opendmarc_util_pushargv(xp, pctx->rua_list,
+-										&(pctx->rua_cnt));
++					tmp_list = opendmarc_util_pushargv((u_char *)xp, tmp_list,
++									   &tmp_cnt);
+ 				}
+ 				else
+ 				{
+-					return DMARC_PARSE_ERROR_BAD_VALUE;
++					opendmarc_util_clearargv(tmp_list);
++					goto next_tag;
+ 				}
+ 
+ 				if (yp != NULL)
+@@ -1198,10 +1204,15 @@ opendmarc_policy_parse_dmarc(DMARC_POLICY_T *pctx, u_char *domain, u_char *recor
+ 				else
+ 					break;
+ 			}
++
++			pctx->rua_list = tmp_list;
++			pctx->rua_cnt = tmp_cnt;
+ 		}
+ 		else if (strcasecmp((char *)cp, "ruf") == 0)
+ 		{
+ 			char *xp, *yp;
++			u_char **tmp_list = NULL;
++			int tmp_cnt = 0;
+ 
+ 			/*
+ 			 * A possibly comma delimited list of URI of where to send 
+@@ -1209,7 +1220,7 @@ opendmarc_policy_parse_dmarc(DMARC_POLICY_T *pctx, u_char *domain, u_char *recor
+ 			 */
+ 
+ 			if (pctx->ruf_list != NULL)
+-				return DMARC_PARSE_ERROR_BAD_VALUE;
++				goto next_tag;
+ 
+ 			for (xp = vp; *xp != '\0'; )
+ 			{
+@@ -1222,12 +1233,13 @@ opendmarc_policy_parse_dmarc(DMARC_POLICY_T *pctx, u_char *domain, u_char *recor
+ 				xp = opendmarc_util_cleanup(xp, xbuf, sizeof xbuf);
+ 				if (xp != NULL && strlen((char *)xp) > 0)
+ 				{
+-					pctx->ruf_list = opendmarc_util_pushargv(xp, pctx->ruf_list,
+-										&(pctx->ruf_cnt));
++					tmp_list = opendmarc_util_pushargv((u_char *)xp, tmp_list,
++									   &tmp_cnt);
+ 				}
+ 				else
+ 				{
+-					return DMARC_PARSE_ERROR_BAD_VALUE;
++					opendmarc_util_clearargv(tmp_list);
++					goto next_tag;
+ 				}
+ 
+ 				if (yp != NULL)
+@@ -1235,10 +1247,14 @@ opendmarc_policy_parse_dmarc(DMARC_POLICY_T *pctx, u_char *domain, u_char *recor
+ 				else
+ 					break;
+ 			}
++
++			pctx->ruf_list = tmp_list;
++			pctx->ruf_cnt = tmp_cnt;
+ 		}
+ 		else if (strcasecmp((char *)cp, "fo") == 0)
+ 		{
+ 			char *xp, *yp;
++			int fo = 0;
+ 
+ 			/*
+ 			 * A possibly colon delimited list of on character settings.
+@@ -1257,26 +1273,26 @@ opendmarc_policy_parse_dmarc(DMARC_POLICY_T *pctx, u_char *domain, u_char *recor
+ 					switch ((int)*xp)
+ 					{
+ 						case '0':
+-							pctx->fo |= DMARC_RECORD_FO_0;
++							fo |= DMARC_RECORD_FO_0;
+ 							break;
+ 						case '1':
+-							pctx->fo |= DMARC_RECORD_FO_1;
++							fo |= DMARC_RECORD_FO_1;
+ 							break;
+ 						case 'd':
+ 						case 'D':
+-							pctx->fo |= DMARC_RECORD_FO_D;
++							fo |= DMARC_RECORD_FO_D;
+ 							break;
+ 						case 's':
+ 						case 'S':
+-							pctx->fo |= DMARC_RECORD_FO_S;
++							fo |= DMARC_RECORD_FO_S;
+ 							break;
+ 						default:
+-							return DMARC_PARSE_ERROR_BAD_VALUE;
++							goto next_tag;
+ 					}
+ 				}
+ 				else
+ 				{
+-					return DMARC_PARSE_ERROR_BAD_VALUE;
++					goto next_tag;
+ 				}
+ 
+ 				if (yp != NULL)
+@@ -1284,8 +1300,11 @@ opendmarc_policy_parse_dmarc(DMARC_POLICY_T *pctx, u_char *domain, u_char *recor
+ 				else
+ 					break;
+ 			}
+-		}
+ 
++			pctx->fo |= fo;
++		}
++		
++next_tag:
+ 		cp = sp;
+ 	}
+ 
+diff --git a/libopendmarc/tests/test_dmarc_parse.c b/libopendmarc/tests/test_dmarc_parse.c
+index ce98b4e..cb2802c 100644
+--- a/libopendmarc/tests/test_dmarc_parse.c
++++ b/libopendmarc/tests/test_dmarc_parse.c
+@@ -24,17 +24,19 @@ main(int argc, char **argv)
+ 		/* 6  */ {"", DMARC_PARSE_ERROR_EMPTY},
+ 		/* 7  */ {"V=BOB", DMARC_PARSE_ERROR_BAD_VERSION},
+ 		/* 8  */ {"v=DMARC1; p=bob;", DMARC_PARSE_ERROR_BAD_VALUE},
+-		/* 9  */ {"v=DMARC1; p=none; sp=bob;", DMARC_PARSE_ERROR_BAD_VALUE},
+-		/* 10 */ {"v=DMARC1; p=none; adkim=bob;", DMARC_PARSE_ERROR_BAD_VALUE},
+-		/* 11 */ {"v=DMARC1; p=none; aspf=bob;", DMARC_PARSE_ERROR_BAD_VALUE},
+-		/* 12 */ {"v=DMARC1; p=none; rf=bob;", DMARC_PARSE_ERROR_BAD_VALUE},
+-		/* 13 */ {"v=DMARC1; p=none; ri=bob;", DMARC_PARSE_ERROR_BAD_VALUE},
+-		/* 14 */ {"v=DMARC1; p=none; pct=500;", DMARC_PARSE_ERROR_BAD_VALUE},
++		/* 9  */ {"v=DMARC1; p=none; sp=bob;", DMARC_PARSE_OKAY}, /* optional tag ignored */
++		/* 10 */ {"v=DMARC1; p=none; adkim=bob;", DMARC_PARSE_OKAY}, /* optional tag ignored */
++		/* 11 */ {"v=DMARC1; p=none; aspf=bob;", DMARC_PARSE_OKAY}, /* optional tag ignored */
++		/* 12 */ {"v=DMARC1; p=none; rf=bob;", DMARC_PARSE_OKAY}, /* optional tag ignored */
++		/* 13 */ {"v=DMARC1; p=none; ri=bob;", DMARC_PARSE_OKAY}, /* optional tag ignored */
++		/* 14 */ {"v=DMARC1; p=none; pct=500;", DMARC_PARSE_OKAY}, /* optional tag ignored */
+ 		/* 15 */ {"v=DMARC1; pct=100;", DMARC_PARSE_ERROR_NO_REQUIRED_P},
+ 		/* 16 */ {"v=DMARC1; p=none; rua=ftp://abuse.com", DMARC_PARSE_OKAY},
+ 		/* 17 */ {"v=DMARC1; p=none; ruf=mailto://abuse.com", DMARC_PARSE_OKAY},
+ 		/* 18 */ {"v=DMARC1; p=none; ruf=mailto://abuse.com; foo=bar; buzz=happy;", DMARC_PARSE_OKAY},
+-		/* 19 */ {"v=DMARC1; p=none; rf=000000000000000000000000000000000", DMARC_PARSE_ERROR_BAD_VALUE},
++		/* 19 */ {"v=DMARC1; p=none; rf=000000000000000000000000000000000", DMARC_PARSE_OKAY}, /* optional tag ignored */
++		/* 20 */ {"v=DMARC1; p=reject; fo=9;", DMARC_PARSE_OKAY},
++		/* 21 */ {"v=DMARC1; p=reject; rua=mailto:a@example.com,,mailto:b@example.com;", DMARC_PARSE_OKAY},
+ 			{NULL, 0},
+ 	};
+ 	int	pass, fails, count;

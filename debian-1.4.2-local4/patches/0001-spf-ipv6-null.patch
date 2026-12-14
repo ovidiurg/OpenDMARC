@@ -1,0 +1,13 @@
+diff --git a/libopendmarc/opendmarc_spf.c b/libopendmarc/opendmarc_spf.c
+index e015183..c4ab0bc 100644
+--- a/libopendmarc/opendmarc_spf.c
++++ b/libopendmarc/opendmarc_spf.c
+@@ -745,6 +745,8 @@ opendmarc_spf_ipv6_explode(char *str, TXT_ARY_T *ap)
+ 			}
+ 			i+= 1;
+ 		}
++		if (ep == NULL)
++			break;
+ 		cp = ep+1;
+ 	}
+ 	ap->nstrs = 8 - i;

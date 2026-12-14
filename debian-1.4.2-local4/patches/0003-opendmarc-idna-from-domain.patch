@@ -1,0 +1,198 @@
+diff --git a/configure.ac b/configure.ac
+index cf4ff90..419346b 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -173,6 +173,20 @@ AC_SEARCH_LIBS(res_ndestroy, resolv,
+ 
+ m4_rename_force([saved_AC_LANG_CALL], [AC_LANG_CALL])
+ AC_CHECK_LIB(idn, idn_free)
++
++# IDNA/UTS-46 conversion for the DMARC Author Domain (RFC 7489 6.6.1).
++saved_LIBS="$LIBS"
++have_libidn2=no
++AC_CHECK_HEADERS([idn2.h], [have_libidn2_h=yes], [have_libidn2_h=no])
++AC_CHECK_LIB(idn2, idn2_to_ascii_8z, [have_libidn2=yes], [have_libidn2=no])
++LIBS="$saved_LIBS"
++if test "x$have_libidn2" = "xyes" && test "x$have_libidn2_h" = "xyes"; then
++    AC_DEFINE([HAVE_LIBIDN2], [1],
++              [Define to 1 if libidn2 is available])
++    LIBOPENDMARC_LIBS="-lidn2"
++fi
++AC_SUBST([LIBOPENDMARC_LIBS])
++
+ AC_CHECK_LIB(rt, nanosleep)
+ AC_SEARCH_LIBS(inet_addr, nsl)
+ AC_SEARCH_LIBS(freehostent, resolv)
+diff --git a/debian/control b/debian/control
+index 318d6c0..9a15d4b 100644
+--- a/debian/control
++++ b/debian/control
+@@ -3,7 +3,7 @@ Section: mail
+ Priority: optional
+ Maintainer: David Bürgin <dbuergin@gluet.ch>
+ Build-Depends: dpkg-dev (>= 1.22.5), debhelper-compat (= 13), libmilter-dev,
+- pkgconf, miltertest, libspf2-dev, libbsd-dev, automake, dh-exec
++ pkgconf, miltertest, libspf2-dev, libbsd-dev, libidn2-dev, automake, dh-exec
+ Standards-Version: 4.7.0
+ Vcs-Git: https://salsa.debian.org/debian/opendmarc.git
+ Vcs-Browser: https://salsa.debian.org/debian/opendmarc
+diff --git a/libopendmarc/Makefile.am b/libopendmarc/Makefile.am
+index 9bfbdbe..f2fc389 100644
+--- a/libopendmarc/Makefile.am
++++ b/libopendmarc/Makefile.am
+@@ -15,5 +15,6 @@ libopendmarc_la_SOURCES	= dmarc.h \
+ 			  opendmarc_spf_dns.c \
+                           opendmarc_internal.h
+ libopendmarc_la_LDFLAGS = -version-info $(LIBOPENDMARC_VERSION_INFO)
++libopendmarc_la_LIBADD = $(LIBOPENDMARC_LIBS)
+ libopendmarc_includedir = $(includedir)/opendmarc
+ libopendmarc_include_HEADERS = dmarc.h
+diff --git a/libopendmarc/opendmarc_internal.h b/libopendmarc/opendmarc_internal.h
+index c48d6d3..b11920b 100644
+--- a/libopendmarc/opendmarc_internal.h
++++ b/libopendmarc/opendmarc_internal.h
+@@ -238,6 +238,7 @@ u_char ** opendmarc_util_clearargv(u_char **ary);
+ u_char ** opendmarc_util_dupe_argv(u_char **ary);
+ u_char *  opendmarc_util_cleanup(u_char *str, u_char *buf, size_t buflen);
+ u_char *  opendmarc_util_finddomain(u_char *raw, u_char *buf, size_t buflen);
++u_char *  opendmarc_util_idna_toascii(u_char *domain, u_char *buf, size_t buflen);
+ char **   opendmarc_util_freenargv(char **ary, int *num);
+ char **   opendmarc_util_pushnargv(char *str, char **ary, int *num);
+ char *    opendmarc_util_ultoa(unsigned long val, char *buffer, size_t bufferlen);
+diff --git a/libopendmarc/opendmarc_policy.c b/libopendmarc/opendmarc_policy.c
+index 35b23c1..042941c 100644
+--- a/libopendmarc/opendmarc_policy.c
++++ b/libopendmarc/opendmarc_policy.c
+@@ -364,6 +364,7 @@ OPENDMARC_STATUS_T
+ opendmarc_policy_store_from_domain(DMARC_POLICY_T *pctx, u_char *from_domain)
+ {
+ 	char domain_buf[256];
++	char idna_buf[256];
+ 	char *dp;
+ 
+ 	if (pctx == NULL)
+@@ -373,6 +374,18 @@ opendmarc_policy_store_from_domain(DMARC_POLICY_T *pctx, u_char *from_domain)
+ 	dp = opendmarc_util_finddomain(from_domain, domain_buf, sizeof domain_buf);
+ 	if (dp == NULL)
+ 		return DMARC_PARSE_ERROR_NO_DOMAIN;
++
++	/*
++	**  RFC 7489 6.6.1: convert a UTF-8 Author Domain to its
++	**  A-label before policy discovery and alignment.  Keep the
++	**  original if the conversion fails so existing behaviour
++	**  for non-IDN domains is unchanged.
++	*/
++
++	if (opendmarc_util_idna_toascii((u_char *)dp, (u_char *)idna_buf,
++	                                sizeof idna_buf) != NULL)
++		dp = idna_buf;
++
+ 	pctx->from_domain = strdup((char *)dp);
+ 	if (pctx->from_domain == NULL)
+ 		return DMARC_PARSE_ERROR_NO_ALLOC;
+diff --git a/libopendmarc/opendmarc_util.c b/libopendmarc/opendmarc_util.c
+index 86cc69b..8e6b2e0 100644
+--- a/libopendmarc/opendmarc_util.c
++++ b/libopendmarc/opendmarc_util.c
+@@ -4,6 +4,10 @@
+ **************************************************************************/
+ #include "opendmarc_internal.h"
+ 
++#ifdef HAVE_LIBIDN2
++# include <idn2.h>
++#endif /* HAVE_LIBIDN2 */
++
+ /* libbsd if found */
+ #ifdef USE_BSD_H
+ # include <bsd/string.h>
+@@ -350,6 +354,57 @@ strip_local_part:
+ 	return buf;
+ }
+ 
++/*****************************************************
++**  OPENDMARC_UTIL_IDNA_TOASCII -- Convert a domain to its A-label
++**
++**	Parameters:
++**		domain	-- UTF-8 domain name
++**		buf	-- destination buffer
++**		buflen	-- size of buf
++**	Returns:
++**		buf on success, NULL if the conversion fails or
++**		libidn2 is unavailable.
++**	Side Effects:
++**		Applies IDNA2008/UTS-46 processing, including the
++**		Unicode dot variants, before punycoding.
++*/
++u_char *
++opendmarc_util_idna_toascii(u_char *domain, u_char *buf, size_t buflen)
++{
++#ifdef HAVE_LIBIDN2
++	char *ascii = NULL;
++	int rc;
++
++	if (domain == NULL || buf == NULL || buflen == 0)
++		return NULL;
++
++	rc = idn2_to_ascii_8z((const char *)domain, &ascii,
++	                      IDN2_NFC_INPUT | IDN2_NONTRANSITIONAL);
++	if (rc != IDN2_OK || ascii == NULL)
++	{
++		if (ascii != NULL)
++			idn2_free(ascii);
++		return NULL;
++	}
++
++	if (strlen(ascii) >= buflen)
++	{
++		idn2_free(ascii);
++		return NULL;
++	}
++
++	(void) strlcpy((char *)buf, ascii, buflen);
++	idn2_free(ascii);
++
++	return buf;
++#else /* HAVE_LIBIDN2 */
++	(void) domain;
++	(void) buf;
++	(void) buflen;
++	return NULL;
++#endif /* HAVE_LIBIDN2 */
++}
++
+ char **
+ opendmarc_util_freenargv(char **ary, int *num)
+ {
+diff --git a/opendmarc/opendmarc.c b/opendmarc/opendmarc.c
+index e53953e..82d6ca7 100644
+--- a/opendmarc/opendmarc.c
++++ b/opendmarc/opendmarc.c
+@@ -2576,6 +2576,28 @@ mlfi_eom(SMFICTX *ctx)
+ 		return SMFIS_TEMPFAIL;
+ 	}
+ 
++	/*
++	**  The library stores the A-label form of an IDN Author Domain.
++	**  Use it for the Authentication-Results header, history and
++	**  reports as well.
++	*/
++
++	{
++		u_char frombuf[BUFRSZ + 1];
++
++		(void) memset(frombuf, '\0', sizeof frombuf);
++		if (opendmarc_policy_fetch_from_domain(cc->cctx_dmarc,
++		                                       frombuf,
++		                                       sizeof frombuf) == DMARC_PARSE_OKAY)
++		{
++			(void) memset(dfc->mctx_fromdomain, '\0',
++			              sizeof dfc->mctx_fromdomain);
++			(void) strncpy((char *)dfc->mctx_fromdomain,
++			               (char *)frombuf,
++			               sizeof dfc->mctx_fromdomain - 1);
++		}
++	}
++
+ 	/* first part of the history buffer */
+ 	dmarcf_dstring_printf(dfc->mctx_histbuf, "job %s\n", dfc->mctx_jobid);
+ 	dmarcf_dstring_printf(dfc->mctx_histbuf, "reporter %s\n", hostname);

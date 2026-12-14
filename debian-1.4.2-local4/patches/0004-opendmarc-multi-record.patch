@@ -1,0 +1,212 @@
+diff --git a/libopendmarc/opendmarc_dns.c b/libopendmarc/opendmarc_dns.c
+index 92ae87f..80a6d4a 100644
+--- a/libopendmarc/opendmarc_dns.c
++++ b/libopendmarc/opendmarc_dns.c
+@@ -159,22 +159,34 @@ dmarc_dns_get_record(char *domain, int *reply, char *got_txtbuf, size_t got_txtl
+ 
+ 	/*
+ 	 * Pull the answer from the fake DNS table if there is one.
++	 * Count matching entries that contain "v=DMARC"; more than one
++	 * is an invalid set (RFC 7489 6.6.3).
+ 	 */
+ 	if (fake_dns != NULL)
+ 	{
+ 		struct fake_dns_data *cur;
++		struct fake_dns_data *found_entry = NULL;
++		int			dmarc_count = 0;
+ 
+ 		for (cur = fake_dns; cur != NULL; cur = cur->fdns_next)
+ 		{
+-			if (strcasecmp(cur->fdns_name, domain) == 0)
++			if (strcasecmp(cur->fdns_name, domain) == 0 &&
++			    strstr(cur->fdns_answer, "v=DMARC") != NULL)
+ 			{
+-				strncpy(got_txtbuf, cur->fdns_answer,
+-				        got_txtlen - 1);
+-				*reply_ptr = NETDB_SUCCESS;
+-				return got_txtbuf;
++				dmarc_count++;
++				found_entry = cur;
+ 			}
+ 		}
+ 
++		if (dmarc_count == 1)
++		{
++			(void) memset(got_txtbuf, '\0', got_txtlen);
++			(void) strncpy(got_txtbuf, found_entry->fdns_answer,
++			               got_txtlen - 1);
++			*reply_ptr = NETDB_SUCCESS;
++			return got_txtbuf;
++		}
++
+ 		*reply_ptr = NO_DATA;
+ 		return NULL;
+ 	}
+@@ -258,7 +270,7 @@ dmarc_dns_get_record(char *domain, int *reply, char *got_txtbuf, size_t got_txtl
+ 			*reply_ptr = NO_DATA;
+ 			return NULL;
+ 		}
+-		GETSHORT(type, cur_ptr);  
++		GETSHORT(type, cur_ptr);
+ 		GETSHORT(class, cur_ptr);
+ 	}
+ 	if (header.rcode != NOERROR)
+@@ -272,78 +284,102 @@ dmarc_dns_get_record(char *domain, int *reply, char *got_txtbuf, size_t got_txtl
+ 		*reply_ptr = NO_DATA;
+ 		return NULL;
+ 	}
+-	while (--acnt >= 0 && cur_ptr < end_ptr)
++
++	/*
++	 * Scan ALL TXT records in the answer section and count those that
++	 * contain "v=DMARC".  Per RFC 7489 6.6.3, if more than one valid
++	 * DMARC record is found at a single name, all are discarded.
++	 */
+ 	{
+-		if ((answer_len = dn_expand((unsigned char *) &answer_buf,
+-		                            end_ptr, cur_ptr, namebuf,
+-		                            sizeof namebuf)) < 0)
+-		{
+-			*reply_ptr = NO_DATA;
+-			return NULL;
+-		}
+-		cur_ptr += answer_len;
++		int		dmarc_count = 0;
++		u_char		saved_buf[BUFSIZ];
+ 
+-		if (cur_ptr + INT16SZ + INT16SZ > end_ptr)
+-		{
+-			/* corrupt answer */
+-			*reply_ptr = NO_DATA;
+-			return NULL;
+-		}
+-		GETSHORT(type, cur_ptr);
+-		GETSHORT(class, cur_ptr);
+-		GETLONG(ttl, cur_ptr);
++		(void) memset(saved_buf, '\0', sizeof saved_buf);
+ 
+-		if (type != T_TXT)
++		while (--acnt >= 0 && cur_ptr < end_ptr)
+ 		{
+-			/* skip RRTYPEs we don't know */
+-			GETSHORT(answer_len, cur_ptr);
++			uint16_t	rdlen;
++			u_char *	rdata_end;
++
++			if ((answer_len = dn_expand((unsigned char *) &answer_buf,
++			                            end_ptr, cur_ptr, namebuf,
++			                            sizeof namebuf)) < 0)
++			{
++				*reply_ptr = NO_DATA;
++				return NULL;
++			}
+ 			cur_ptr += answer_len;
+-			continue;
+-		}
+ 
+-		if (cur_ptr + INT16SZ > end_ptr)
+-		{
+-			/* 
+-			 * Yikes. No payload length 
+-			 */
+-			*reply_ptr = NO_DATA;
+-			return NULL;
+-		}
++			if (cur_ptr + INT16SZ + INT16SZ > end_ptr)
++			{
++				/* corrupt answer */
++				*reply_ptr = NO_DATA;
++				return NULL;
++			}
++			GETSHORT(type, cur_ptr);
++			GETSHORT(class, cur_ptr);
+ 
+-		GETSHORT(cur_len, cur_ptr);
++			if (cur_ptr + INT32SZ + INT16SZ > end_ptr)
++			{
++				*reply_ptr = NO_DATA;
++				return NULL;
++			}
++			GETLONG(ttl, cur_ptr);
++			GETSHORT(rdlen, cur_ptr);
++			rdata_end = cur_ptr + rdlen;
+ 
+-		if (cur_ptr + cur_len > end_ptr)
+-		{
+-			/* 
+-			 * If the payload length greater than remaining buffer 
++			if (rdata_end > end_ptr)
++			{
++				*reply_ptr = NO_DATA;
++				return NULL;
++			}
++
++			if (type != T_TXT)
++			{
++				cur_ptr = rdata_end;
++				continue;
++			}
++
++			/*
++			 * Decode the TXT RDATA (<length><string>... chunks)
++			 * into a temporary buffer without advancing cur_ptr
++			 * beyond the record.
+ 			 */
+-			*reply_ptr = NO_DATA;
+-			return NULL;
+-		}
+-		(void) memset(got_txtbuf, '\0', got_txtlen);
+-		/* copy the returned record into got_txtbuf */
+-		got_ptr  = (u_char *)got_txtbuf;
+-		gote_ptr = (u_char *)got_txtbuf + got_txtlen -1;
+-		while (cur_len > 0 && got_ptr < gote_ptr)
+-		{
+-			ch = *cur_ptr++;
+-			cur_len--;
+-			while (ch > 0 && got_ptr < gote_ptr)
+ 			{
+-				*got_ptr++ = *cur_ptr++;
+-				ch--;
+-				cur_len--;
++				u_char		txt_tmp[BUFSIZ];
++				u_char *	tp  = txt_tmp;
++				u_char *	te  = txt_tmp + sizeof txt_tmp - 1;
++				u_char *	sp  = cur_ptr;
++
++				while (sp < rdata_end && tp < te)
++				{
++					ch = (unsigned char)*sp++;
++					while (ch-- > 0 && sp < rdata_end && tp < te)
++						*tp++ = *sp++;
++				}
++				*tp = '\0';
++
++				if (strstr((char *)txt_tmp, "v=DMARC") != NULL)
++				{
++					dmarc_count++;
++					if (dmarc_count == 1)
++						(void) strncpy((char *)saved_buf,
++						               (char *)txt_tmp,
++						               sizeof saved_buf - 1);
++				}
+ 			}
++
++			cur_ptr = rdata_end;
+ 		}
+-		if (strstr(got_txtbuf, "v=DMARC") != NULL)
++
++		if (dmarc_count == 1)
+ 		{
++			(void) memset(got_txtbuf, '\0', got_txtlen);
++			(void) strncpy(got_txtbuf, (char *)saved_buf,
++			               got_txtlen - 1);
+ 			*reply_ptr = NETDB_SUCCESS;
+ 			return got_txtbuf;
+ 		}
+-		*got_txtbuf = '\0';
+-		cur_ptr += cur_len;
+-		cur_ptr += answer_len;
+-		continue;
+ 	}
+ 	*reply_ptr = NO_DATA;
+ 	return NULL;

@@ -1,0 +1,22 @@
+diff --git a/libopendmarc/opendmarc_spf_dns.c b/libopendmarc/opendmarc_spf_dns.c
+index e404423..90a2380 100644
+--- a/libopendmarc/opendmarc_spf_dns.c
++++ b/libopendmarc/opendmarc_spf_dns.c
+@@ -89,7 +89,7 @@ opendmarc_spf_dns_lookup_a_actual(char *domain, int sought, char **ary, int *cnt
+ 	 * Copy the domain so we can scribble on it. The orginal
+ 	 * may point to a static string.
+ 	 */
+-	(void) memcpy(hbuf, domain, sizeof hbuf);
++	(void) strlcpy(hbuf, domain, sizeof hbuf);
+ 	bp = hbuf;
+ 
+ 	/*
+@@ -611,7 +611,7 @@ opendmarc_spf_dns_get_record(char *domain, int *reply, char *txt, size_t txtlen,
+ 	 * Copy the domain so we can scribble on it. The orginal
+ 	 * may point to a static string.
+ 	 */
+-	(void) memcpy(hbuf, domain, sizeof hbuf);
++	(void) strlcpy(hbuf, domain, sizeof hbuf);
+ 	bp = hbuf;
+ 	if (txt != NULL)
+ 		(void) memset(txt, '\0', txtlen);
