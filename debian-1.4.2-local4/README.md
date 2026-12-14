@@ -1,12 +1,11 @@
-# OpenDMARC 1.4.2-5+local4 for Debian 13 (trixie)
+# OpenDMARC 1.4.2-5+local5 for Debian 13 (trixie)
 
 Patch set applied to the Debian `opendmarc` 1.4.2-5 source package for the
 `pinkaddress.org` mail host. It brings the package in line with the 2026
-OpenDMARC security fixes and adds three fixes that do not exist upstream
-yet.
+OpenDMARC security fixes and adds the fixes that do not exist upstream.
 
 The patches are ordered; apply with `patch -p1` after the Debian quilt
-patches (or add them to `debian/patches/series`).
+patches have been applied (see "Build" below).
 
 ## A. Backported fixes (taken from upstream)
 
@@ -28,53 +27,77 @@ needed.
 | `0006-opendmarc-dmarc1-only.patch` | only `v=DMARC1` records participate in discovery | CVE-2026-101017 | submitted upstream as PR #448 |
 | `0007-opendmarc-ignore-invalid-optional-tags.patch` | invalid optional tags are ignored instead of failing the whole record; fixes the `rf=iodef` bit typo | CVE-2026-101016 | submitted upstream as PR #448 |
 | `0008-opendmarc-dns-temperror-defer.patch` | temporary DNS RCODEs (`SERVFAIL`, `REFUSED`, `FORMERR`, `NOTIMP`) become `DMARC_DNS_ERROR_TMPERR`; with `RejectFailures` the message is deferred as `dmarc=temperror` instead of `dmarc=none` | issue #453 (no CVE) | branch `security/dmarc-servfail-temperror` |
-| `0009-opendmarc-ar-bounds.patch` | bound `n` to `MAXARESULTS` and `r` to `MAXPROPS` in `ares_parse()` | issue #441 (plus an unreported `MAXPROPS` variant) | branch `security/ar-props-bounds` (`n` is already bounded in `develop` by `0f21a2f`; `r` is new) |
+| `0009-opendmarc-ar-bounds.patch` | bound `n` to `MAXARESULTS` and `r` to `MAXPROPS` in `ares_parse()` | issue #441 (plus an unreported `MAXPROPS` variant) | branch `security/ar-props-bounds` |
 | `0010-opendmarc-spf-hbuf-copy.patch` | copy the SPF domain with `strlcpy()` instead of `memcpy(sizeof hbuf)` | issue #443 | branch `security/spf-dns-hbuf` |
+| `0011-opendmarc-psl-wildcard.patch` | under a PSL wildcard rule the wildcard-matched label is part of the public suffix, so the organizational domain is the rule plus two labels; the old code returned one label less and grouped separate tenants together | **CVE-2026-101278** | branch `security/psl-wildcard-orgdomain`; also fixes `test_tld` case 4 |
 
 ## C. Not fixed here
 
 | Item | Reason |
 |---|---|
-| CVE-2026-101278 (PSL wildcard) | logic bug in `opendmarc_get_tld()`; no upstream fix and no configuration switch |
 | libspf2 CVE-2023-42118 | open in trixie, but the internal SPF path is disabled (`SPFSelfValidate false`) and policyd-spf is the Python implementation; not reachable on this host |
 
 ## Build (trixie)
 
+The patches are written against the **Debian source tree with its quilt
+patches applied**.
+
 ```sh
+# 1. build environment
+sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources
+apt-get update
+apt-get build-dep -y opendmarc
+apt-get install -y libidn2-dev quilt
+
+# 2. get the Debian source and apply its own patches
+mkdir -p ~/cve-build && cd ~/cve-build
 apt-get source opendmarc
 cd opendmarc-1.4.2
-for p in debian-1.4.2-local4/patches/*.patch; do patch -p1 < "$p"; done
-sed -i '1s/1\.4\.2-5/1.4.2-5+local4/' debian/changelog
+quilt push -a            # apply debian/patches
+
+# 3. apply this patch series in order
+for p in /path/to/debian-1.4.2-local4/patches/*.patch; do
+	patch -p1 < "$p" || exit 1
+done
+
+# 4. bump the version and build
+sed -i '1s/1\.4\.2-5/1.4.2-5+local5/' debian/changelog
 dpkg-buildpackage -us -uc -b
 ```
 
-Build dependencies: the Debian `Build-Depends` plus `libidn2-dev`
-(patch `0003`).
+The packages end up in `~/cve-build/`. Install with:
+
+```sh
+sudo dpkg -i libopendmarc2t64_1.4.2-5+local5_amd64.deb \
+             opendmarc_1.4.2-5+local5_amd64.deb
+sudo apt-mark hold opendmarc libopendmarc2t64
+sudo systemctl restart opendmarc
+```
+
+Do **not** let `apt` replace them with the archive build of the same
+version: keep the packages on hold and unhold only when Debian ships an
+update that contains the fixes.
 
 ## Validation
 
-- Debian test suite: **7/7** (`test_parse_to_buf`, `test_finddomain`,
-  `test_dmarc_fetch`, `test_dmarc_parse`, `test_tld`, `test_alignment`,
-  `test_xml_parse`).
-- Stub resolver: `SERVFAIL`/`REFUSED` → `TRY_AGAIN`, `NXDOMAIN` →
-  `HOST_NOT_FOUND`, `NOERROR` without answer → `NO_DATA`.
-- `ares_parse()` rejects 17 results and 17 properties, accepts 15.
-- Filter: `RejectFailures true` + `DMARC_DNS_ERROR_TMPERR` →
-  `dmarc=temperror`, `SMFIS_TEMPFAIL`; `RejectFailures false` keeps the
-  previous `dmarc=none`/accept behaviour.
-- `develop`-based fix branches pass the upstream test suite: **10/10**.
+- Debian test suite: **7/7** for `+local5`.
+- `test_tld_wildcard`: **8/8** against the `+local5` library (ordinary,
+  wildcard and exception PSL rules).
+- `make check` on the patched `develop` branches: **11/11**.
+- Filter behaviour: `RejectFailures true` + `DMARC_DNS_ERROR_TMPERR` →
+  `dmarc=temperror`, `SMFIS_TEMPFAIL`; SERVFAIL → SMTP **451** in a full
+  Postfix+milter test; `RejectFailures false` keeps `dmarc=none`/accept.
 
 ## Packages
 
 The GitHub release carries unsigned amd64 packages built on Debian 13
 from the Debian source package plus these patches:
 
-- `opendmarc_1.4.2-5+local4_amd64.deb`
-- `libopendmarc2t64_1.4.2-5+local4_amd64.deb`
-- `libopendmarc-dev_1.4.2-5+local4_amd64.deb`
-- `opendmarc-dbgsym_1.4.2-5+local4_amd64.deb`
-- `libopendmarc2t64-dbgsym_1.4.2-5+local4_amd64.deb`
+- `opendmarc_1.4.2-5+local5_amd64.deb`
+- `libopendmarc2t64_1.4.2-5+local5_amd64.deb`
+- `libopendmarc-dev_1.4.2-5+local5_amd64.deb`
+- `opendmarc-dbgsym_1.4.2-5+local5_amd64.deb`
+- `libopendmarc2t64-dbgsym_1.4.2-5+local5_amd64.deb`
 
-Verify with the attached `SHA256SUMS`. The packages are not signed and
-are not a substitute for a Debian security update; pin them with
-`apt-mark hold` on hosts that install them.
+Verify with the attached `SHA256SUMS`. The packages are not signed and are
+not a substitute for a Debian security update.
