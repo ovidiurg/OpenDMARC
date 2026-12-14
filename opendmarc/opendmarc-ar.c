@@ -604,6 +604,9 @@ authres_parse(u_char *hdr, struct authres *ar, u_int *instance)
 
 				if (!ignore_res)
 				{
+					if (r >= MAXPROPS)
+						return -1;
+
 					ar->ares_result[n - 1].result_ptype[r] = x;
 				}
 
