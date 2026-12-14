@@ -12,7 +12,8 @@ check_PROGRAMS		 = test_tld \
 			   test_alignment \
 			   test_spf_parse \
 			   test_arcares \
-			   test_subdomain_fallback
+			   test_subdomain_fallback \
+			   test_tld_wildcard
 if LIVE_TESTS
 check_PROGRAMS           += test_dns_lookup
 test_dns_lookup_SOURCES  = test_dns_lookup.c
@@ -51,6 +52,8 @@ test_arcares_CPPFLAGS = -I$(top_srcdir)/opendmarc -I.. -I../..
 test_arcares_LDADD    = $(LIBRESOLV)
 
 test_subdomain_fallback_SOURCES = test_subdomain_fallback.c
+
+test_tld_wildcard_SOURCES = test_tld_wildcard.c
 
 TESTS = $(check_PROGRAMS)
 

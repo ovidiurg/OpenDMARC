@@ -15,7 +15,7 @@ main(int argc, char **argv)
 		/* 1 */ {"a.b.c.bcx.com", "bcx.com"},				/* *.com */
 		/* 2 */ {"a.b.c.educ.ar", "educ.ar"},				/* !educ.ar */
 		/* 3 */ {"a.b.c.xn--mgba3a4f16a.ir", "c.xn--mgba3a4f16a.ir"},
-		/* 4 */ {"a.b.c.\0xd8\0xa7\0xdb\0x8c\0xd8\0xb1\0xd8\0xa7\0xd9\0x86.ar", "c.\0xd8\0xa7\0xdb\0x8c\0xd8\0xb1\0xd8\0xa7\0xd9\0x86.ar"},
+		/* 4 */ {"a.b.c.\xd8\xa7\xdb\x8c\xd8\xb1\xd8\xa7\xd9\x86.ar", "\xd8\xa7\xdb\x8c\xd8\xb1\xd8\xa7\xd9\x86.ar"},
 			{NULL, NULL},
 	};
 	u_char tldbuf[256];
@@ -30,6 +30,7 @@ main(int argc, char **argv)
 	for (tldp = tld_test; tldp != NULL && tldp->domain != NULL; ++tldp)
 	{
 		count += 1;
+		(void) memset(tldbuf, '\0', sizeof tldbuf);
 		(void) opendmarc_get_tld((u_char *)tldp->domain, tldbuf, sizeof tldbuf);
 		if (memcmp(tldp->tld, tldbuf, strlen(tldp->tld)) == 0)
 		{
