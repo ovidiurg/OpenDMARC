@@ -56,7 +56,7 @@ cd opendmarc-1.4.2
 quilt push -a            # apply debian/patches
 
 # 3. apply this patch series in order
-for p in /path/to/debian-1.4.2-local4/patches/*.patch; do
+for p in /path/to/debian-1.4.2-local5/patches/*.patch; do
 	patch -p1 < "$p" || exit 1
 done
 
