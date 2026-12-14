@@ -121,6 +121,8 @@ update that contains the fixes.
 
 ## Packages
 
+Prebuilt packages: [debian-1.4.2-5+local5-trixie](https://github.com/ovidiurg/OpenDMARC/releases/tag/debian-1.4.2-5%2Blocal5-trixie).
+
 The GitHub release carries unsigned amd64 packages built on Debian 13
 from the Debian source package plus these patches:
 
