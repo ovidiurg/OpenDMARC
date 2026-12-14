@@ -1,7 +1,7 @@
 # OpenDMARC 1.4.2-5+local5 for Debian 13 (trixie)
 
-Patch set applied to the Debian `opendmarc` 1.4.2-5 source package for the
-`pinkaddress.org` mail host. It brings the package in line with the 2026
+Patch set applied to the Debian `opendmarc` 1.4.2-5 source package on a
+Debian 13 (trixie) mail server. It brings the package in line with the 2026
 OpenDMARC security fixes and adds the fixes that do not exist upstream.
 
 The patches are ordered; apply with `patch -p1` after the Debian quilt
